@@ -16,7 +16,7 @@ def get_current_plugin() -> Optional[str]:
     all_plugins = []
 
     while frame:
-        file_path = inspect.getframeinfo(frame).filename
+        file_path = frame.f_code.co_filename
 
         # 检查是否在 /plugins/ 目录
         if "/plugins/" in file_path:
@@ -27,7 +27,6 @@ def get_current_plugin() -> Optional[str]:
 
         frame = frame.f_back
 
-    # 返回离 hook 调用最近的插件名
     return all_plugins[-1] if all_plugins else None
 
 
