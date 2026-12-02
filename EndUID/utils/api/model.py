@@ -2,26 +2,88 @@
 
 基于森空岛 API 响应结构定义
 """
-from typing import Dict, List, Union, Literal, Optional, Any
+import types
+from typing import Dict, List, Union, Literal, Optional, Any, get_args, get_origin
 
-from pydantic import Field, BaseModel
+from pydantic import Field, ConfigDict, BaseModel, model_validator
+
+
+def _nullable(tp) -> bool:
+    if tp is Any or tp is None or tp is type(None):
+        return True
+    if get_origin(tp) in (Union, types.UnionType):
+        return any(_nullable(a) for a in get_args(tp))
+    return False
+
+
+def _container(tp) -> str:
+    if get_origin(tp) in (Union, types.UnionType):
+        inner = [a for a in get_args(tp) if a is not type(None)]
+        if len(inner) != 1:
+            return ""
+        tp = inner[0]
+    origin, args = get_origin(tp), get_args(tp)
+    if origin is list and args and not _nullable(args[0]):
+        return "list"
+    if origin is dict and len(args) == 2 and not _nullable(args[1]):
+        return "dict"
+    return ""
+
+
+_NULL_RULES: Dict[type, Dict[str, tuple]] = {}
+
+
+class ApiModel(BaseModel):
+    """接口模型基类：不可空字段收到 null 时按缺省值处理，数字可读作字符串"""
+
+    model_config = ConfigDict(coerce_numbers_to_str=True)
+
+    @model_validator(mode="before")
+    @classmethod
+    def _null_as_default(cls, data):
+        if not isinstance(data, dict):
+            return data
+        rules = _NULL_RULES.get(cls)
+        if rules is None:
+            rules = _NULL_RULES[cls] = {
+                name: (not _nullable(f.annotation), _container(f.annotation))
+                for name, f in cls.model_fields.items()
+                if not f.is_required()
+            }
+        out = None
+        for k, v in data.items():
+            rule = rules.get(k)
+            if not rule:
+                continue
+            drop, container = rule
+            if v is None:
+                if drop:
+                    out = dict(data) if out is None else out
+                    del out[k]
+            elif container == "list" and isinstance(v, list) and None in v:
+                out = dict(data) if out is None else out
+                out[k] = [x for x in v if x is not None]
+            elif container == "dict" and isinstance(v, dict) and None in v.values():
+                out = dict(data) if out is None else out
+                out[k] = {a: b for a, b in v.items() if b is not None}
+        return data if out is None else out
 
 
 
-class KeyValuePair(BaseModel):
+class KeyValuePair(ApiModel):
     """键值对模型（用于枚举类型）"""
     key: str = ""
     value: str = ""
 
 
 
-class MainMission(BaseModel):
+class MainMission(ApiModel):
     """主线任务"""
     id: str = ""
     description: str = ""
 
 
-class PlayerBase(BaseModel):
+class PlayerBase(ApiModel):
     """玩家基础信息"""
     serverName: str = ""
     roleId: str = ""
@@ -40,13 +102,13 @@ class PlayerBase(BaseModel):
     docNum: int = 0
 
 
-class SkillDescLevelParams(BaseModel):
+class SkillDescLevelParams(ApiModel):
     """技能等级参数"""
     level: str = ""
     params: Dict[str, str] = Field(default_factory=dict)
 
 
-class Skill(BaseModel):
+class Skill(ApiModel):
     """技能信息"""
     id: str = ""
     name: str = ""
@@ -58,7 +120,7 @@ class Skill(BaseModel):
     descLevelParams: Dict[str, SkillDescLevelParams] = Field(default_factory=dict)
 
 
-class Talent(BaseModel):
+class Talent(ApiModel):
     """天赋节点（属性/战斗/养成）"""
     id: str = ""
     name: str = ""
@@ -68,7 +130,7 @@ class Talent(BaseModel):
     lockedIconUrl: str = ""
 
 
-class CharData(BaseModel):
+class CharData(ApiModel):
     """角色基础数据"""
     id: str = ""
     name: str = ""
@@ -87,13 +149,13 @@ class CharData(BaseModel):
     cultivationTalents: List[Talent] = Field(default_factory=list)
 
 
-class UserSkill(BaseModel):
+class UserSkill(ApiModel):
     """用户技能信息"""
     level: int = 0
     unlockTs: str = ""
 
 
-class EquipSuit(BaseModel):
+class EquipSuit(ApiModel):
     """套组效果"""
     id: str = ""
     name: str = ""
@@ -102,7 +164,7 @@ class EquipSuit(BaseModel):
     skillDescParams: Dict[str, str] = Field(default_factory=dict)
 
 
-class EquipData(BaseModel):
+class EquipData(ApiModel):
     """装备数据"""
     id: str = ""
     name: str = ""
@@ -120,13 +182,13 @@ class EquipData(BaseModel):
     subEntries: List[Dict[str, Any]] = Field(default_factory=list)
 
 
-class BodyEquip(BaseModel):
+class BodyEquip(ApiModel):
     """身体装备"""
     equipId: str = ""
     equipData: EquipData = Field(default_factory=EquipData)
 
 
-class TacticalItemData(BaseModel):
+class TacticalItemData(ApiModel):
     """战术道具数据"""
     id: str = ""
     name: str = ""
@@ -137,13 +199,13 @@ class TacticalItemData(BaseModel):
     passiveEffect: str = ""
 
 
-class TacticalItem(BaseModel):
+class TacticalItem(ApiModel):
     """战术道具"""
     tacticalItemId: str = ""
     tacticalItemData: TacticalItemData = Field(default_factory=TacticalItemData)
 
 
-class WeaponData(BaseModel):
+class WeaponData(ApiModel):
     """武器数据"""
     id: str = ""
     name: str = ""
@@ -154,7 +216,7 @@ class WeaponData(BaseModel):
     desc: str = ""
 
 
-class GemData(BaseModel):
+class GemData(ApiModel):
     """基质数据"""
     termId: str = ""
     name: str = ""
@@ -162,14 +224,14 @@ class GemData(BaseModel):
     templateId: str = ""
 
 
-class Gem(BaseModel):
+class Gem(ApiModel):
     """基质信息"""
     id: str = ""
     icon: str = ""
     gemData: Optional[GemData] = Field(default_factory=GemData)
 
 
-class Weapon(BaseModel):
+class Weapon(ApiModel):
     """武器信息"""
     weaponData: WeaponData = Field(default_factory=WeaponData)
     level: int = 0
@@ -178,7 +240,7 @@ class Weapon(BaseModel):
     gem: Optional[Gem] = None
 
 
-class CharTalent(BaseModel):
+class CharTalent(ApiModel):
     """角色天赋阵列已解锁节点集合"""
     latestBreakNode: str = ""
     attrNodes: List[str] = Field(default_factory=list)
@@ -187,7 +249,7 @@ class CharTalent(BaseModel):
     latestSpaceshipSkillNodes: List[str] = Field(default_factory=list)
 
 
-class Character(BaseModel):
+class Character(ApiModel):
     """角色完整信息"""
     charData: CharData = Field(default_factory=CharData)
     id: str = ""
@@ -206,25 +268,25 @@ class Character(BaseModel):
     talent: CharTalent = Field(default_factory=CharTalent)
 
 
-class AchieveDisplay(BaseModel):
+class AchieveDisplay(ApiModel):
     """成就展示"""
     type: int = 0
     achieveMedalId: str = ""
 
 
-class Achieve(BaseModel):
+class Achieve(ApiModel):
     """成就信息"""
     achieveMedals: List[Any] = Field(default_factory=list)
     display: AchieveDisplay = Field(default_factory=AchieveDisplay)
     count: int = 0
 
 
-class RoomReports(BaseModel):
+class RoomReports(ApiModel):
     """房间报告"""
     pass
 
 
-class Room(BaseModel):
+class Room(ApiModel):
     """飞船房间"""
     id: str = ""
     type: int = 0
@@ -233,12 +295,12 @@ class Room(BaseModel):
     reports: RoomReports = Field(default_factory=RoomReports)
 
 
-class SpaceShip(BaseModel):
+class SpaceShip(ApiModel):
     """飞船信息"""
     rooms: List[Room] = Field(default_factory=list)
 
 
-class Settlement(BaseModel):
+class Settlement(ApiModel):
     """据点"""
     id: str = ""
     level: int = 0
@@ -252,7 +314,7 @@ class Settlement(BaseModel):
     lastTickTime: str = ""
 
 
-class Collection(BaseModel):
+class Collection(ApiModel):
     """收藏品"""
     levelId: str = ""
     puzzleCount: int = 0
@@ -261,19 +323,19 @@ class Collection(BaseModel):
     blackboxCount: int = 0
 
 
-class MoneyMgr(BaseModel):
+class MoneyMgr(ApiModel):
     """据点资金信息"""
     total: str = ""
     count: str = ""
 
 
-class CountTotal(BaseModel):
+class CountTotal(ApiModel):
     """计数/总量"""
     count: int = 0
     total: int = 0
 
 
-class Level(BaseModel):
+class Level(ApiModel):
     """地图区域探索数据"""
     levelId: str = ""
     name: str = ""
@@ -284,7 +346,7 @@ class Level(BaseModel):
     blackboxCount: CountTotal = Field(default_factory=CountTotal)
 
 
-class Domain(BaseModel):
+class Domain(ApiModel):
     """据点信息"""
     domainId: str = ""
     level: int = 0
@@ -296,39 +358,39 @@ class Domain(BaseModel):
     name: str = ""
 
 
-class Dungeon(BaseModel):
+class Dungeon(ApiModel):
     """体力"""
     curStamina: str = ""
     maxTs: str = ""
     maxStamina: str = ""
 
 
-class BpSystem(BaseModel):
+class BpSystem(ApiModel):
     """大月卡"""
     curLevel: int = 0
     maxLevel: int = 0
 
 
-class DailyMission(BaseModel):
+class DailyMission(ApiModel):
     """每日任务"""
     dailyActivation: int = 0
     maxDailyActivation: int = 0
 
 
-class UserConfig(BaseModel):
+class UserConfig(ApiModel):
     """用户配置"""
     charSwitch: bool = False
     charIds: List[str] = Field(default_factory=list)
 
 
-class QuickAccess(BaseModel):
+class QuickAccess(ApiModel):
     """快速访问"""
     name: str = ""
     icon: str = ""
     link: str = ""
 
 
-class IndieHardEnemy(BaseModel):
+class IndieHardEnemy(ApiModel):
     """影拓丰碑副本敌人"""
     id: str = ""
     name: str = ""
@@ -338,7 +400,7 @@ class IndieHardEnemy(BaseModel):
     ability: str = ""
 
 
-class BestRecordChar(BaseModel):
+class BestRecordChar(ApiModel):
     """影拓丰碑最佳通关阵容角色"""
     charId: str = ""
     level: int = 0
@@ -349,14 +411,14 @@ class BestRecordChar(BaseModel):
     rarity: KeyValuePair = Field(default_factory=KeyValuePair)
 
 
-class DungeonBestRecord(BaseModel):
+class DungeonBestRecord(ApiModel):
     """副本最佳通关记录"""
     chars: List[BestRecordChar] = Field(default_factory=list)
     passTs: str = ""
     ts: str = ""
 
 
-class IndieHardDungeon(BaseModel):
+class IndieHardDungeon(ApiModel):
     """影拓丰碑单个副本"""
     id: str = ""
     name: str = ""
@@ -366,15 +428,22 @@ class IndieHardDungeon(BaseModel):
     feature: str = ""
     enemies: List[IndieHardEnemy] = Field(default_factory=list)
     bestRecord: Optional[DungeonBestRecord] = None
+    difficultyLevel: int = 0
+    isUnlocked: bool = False
 
 
-class IndieHardDungeonGroup(BaseModel):
-    """影拓丰碑副本组（普通/苦难成对）"""
+class IndieHardDungeonGroup(ApiModel):
+    """影拓丰碑副本组：旧期为普通/苦难成对，阶梯期为 dungeons 分级"""
     normalDungeon: IndieHardDungeon = Field(default_factory=IndieHardDungeon)
     hardDungeon: IndieHardDungeon = Field(default_factory=IndieHardDungeon)
+    id: str = ""
+    name: str = ""
+    dungeons: List[IndieHardDungeon] = Field(default_factory=list)
+    openAtTs: str = ""
+    keyDifficultyLevels: List[int] = Field(default_factory=list)
 
 
-class IndieHardAchievementData(BaseModel):
+class IndieHardAchievementData(ApiModel):
     """期次勋章数据"""
     id: str = ""
     name: str = ""
@@ -388,7 +457,7 @@ class IndieHardAchievementData(BaseModel):
     initLevel: int = 0
 
 
-class IndieHardAchieve(BaseModel):
+class IndieHardAchieve(ApiModel):
     """期次勋章获得状态"""
     achievementData: IndieHardAchievementData = Field(default_factory=IndieHardAchievementData)
     level: int = 0
@@ -396,7 +465,7 @@ class IndieHardAchieve(BaseModel):
     obtainTs: str = "0"
 
 
-class IndieHardGroup(BaseModel):
+class IndieHardGroup(ApiModel):
     """影拓丰碑一期活动"""
     id: str = ""
     name: str = ""
@@ -407,19 +476,20 @@ class IndieHardGroup(BaseModel):
     activityName: str = ""
     isInActivity: bool = False
     achieve: Optional[IndieHardAchieve] = None
+    seriesType: str = ""
 
 
-class IndieHard(BaseModel):
+class IndieHard(ApiModel):
     """影拓丰碑（bossRush）"""
     indieHardGroups: List[IndieHardGroup] = Field(default_factory=list)
 
 
-class IndieHardData(BaseModel):
+class IndieHardData(ApiModel):
     """indie-hard 接口 data 容器"""
     indieHard: IndieHard = Field(default_factory=IndieHard)
 
 
-class IndieHardResponse(BaseModel):
+class IndieHardResponse(ApiModel):
     """indie-hard 接口响应"""
     code: int = 0
     message: str = ""
@@ -427,7 +497,7 @@ class IndieHardResponse(BaseModel):
     data: IndieHardData = Field(default_factory=IndieHardData)
 
 
-class WarEchoDungeon(BaseModel):
+class WarEchoDungeon(ApiModel):
     """战争回响单个难度副本"""
     id: str = ""
     name: str = ""
@@ -442,7 +512,7 @@ class WarEchoDungeon(BaseModel):
     bestRecord: Optional[DungeonBestRecord] = None
 
 
-class WarEchoStage(BaseModel):
+class WarEchoStage(ApiModel):
     """战争回响关卡（普通/困难/残酷三难度）"""
     name: str = ""
     star: int = 0
@@ -452,7 +522,7 @@ class WarEchoStage(BaseModel):
     cruelDungeon: WarEchoDungeon = Field(default_factory=WarEchoDungeon)
 
 
-class WarEchoWeek(BaseModel):
+class WarEchoWeek(ApiModel):
     """战争回响周次"""
     id: str = ""
     name: str = ""
@@ -463,7 +533,7 @@ class WarEchoWeek(BaseModel):
     dungeonGroups: List[WarEchoStage] = Field(default_factory=list)
 
 
-class WarEchoSeason(BaseModel):
+class WarEchoSeason(ApiModel):
     """战争回响赛季"""
     id: str = ""
     name: str = ""
@@ -476,25 +546,25 @@ class WarEchoSeason(BaseModel):
     weeks: List[WarEchoWeek] = Field(default_factory=list)
 
 
-class WarEchoAchieve(BaseModel):
+class WarEchoAchieve(ApiModel):
     """战争回响荣誉（赛季成就）"""
     name: str = ""
     star: int = 0
     firstPassTs: str = ""
 
 
-class WarEchoes(BaseModel):
+class WarEchoes(ApiModel):
     """战争回响"""
     seasons: List[WarEchoSeason] = Field(default_factory=list)
     achieves: List[WarEchoAchieve] = Field(default_factory=list)
 
 
-class WarEchoesData(BaseModel):
+class WarEchoesData(ApiModel):
     """war-echoes 接口 data 容器"""
     warEchoes: WarEchoes = Field(default_factory=WarEchoes)
 
 
-class WarEchoesResponse(BaseModel):
+class WarEchoesResponse(ApiModel):
     """war-echoes 接口响应"""
     code: int = 0
     message: str = ""
@@ -502,7 +572,7 @@ class WarEchoesResponse(BaseModel):
     data: WarEchoesData = Field(default_factory=WarEchoesData)
 
 
-class CrisisChar(BaseModel):
+class CrisisChar(ApiModel):
     """危机合约通关阵容角色"""
     charId: str = ""
     level: int = 0
@@ -510,7 +580,7 @@ class CrisisChar(BaseModel):
     avatarUrl: str = ""
 
 
-class CrisisRecord(BaseModel):
+class CrisisRecord(ApiModel):
     """危机合约单条记录"""
     id: str = ""
     chars: List[CrisisChar] = Field(default_factory=list)
@@ -522,19 +592,19 @@ class CrisisRecord(BaseModel):
     isBest: bool = False
 
 
-class CrisisHistory(BaseModel):
+class CrisisHistory(ApiModel):
     """危机合约历史记录"""
     records: List[CrisisRecord] = Field(default_factory=list)
     bestRecord: Optional[CrisisRecord] = None
 
 
-class CrisisMissionCount(BaseModel):
+class CrisisMissionCount(ApiModel):
     """危机合约任务进度"""
     count: int = 0
     total: int = 0
 
 
-class CrisisStatus(BaseModel):
+class CrisisStatus(ApiModel):
     """危机合约当期状态"""
     id: str = ""
     name: str = ""
@@ -551,7 +621,7 @@ class CrisisStatus(BaseModel):
     achieve: Optional[IndieHardAchieve] = None
 
 
-class CrisisIndicator(BaseModel):
+class CrisisIndicator(ApiModel):
     """危机合约指标"""
     id: str = ""
     icon: str = ""
@@ -567,7 +637,7 @@ class CrisisIndicator(BaseModel):
     unlockScore: int = 0
 
 
-class CrisisDungeon(BaseModel):
+class CrisisDungeon(ApiModel):
     """危机合约副本信息"""
     id: str = ""
     name: str = ""
@@ -577,7 +647,7 @@ class CrisisDungeon(BaseModel):
     enemies: List[IndieHardEnemy] = Field(default_factory=list)
 
 
-class CrisisContract(BaseModel):
+class CrisisContract(ApiModel):
     """危机合约"""
     status: CrisisStatus = Field(default_factory=CrisisStatus)
     history: CrisisHistory = Field(default_factory=CrisisHistory)
@@ -585,12 +655,12 @@ class CrisisContract(BaseModel):
     dungeon: CrisisDungeon = Field(default_factory=CrisisDungeon)
 
 
-class CrisisContractData(BaseModel):
+class CrisisContractData(ApiModel):
     """crisis-contract 接口 data 容器"""
     crisisContract: CrisisContract = Field(default_factory=CrisisContract)
 
 
-class CrisisContractResponse(BaseModel):
+class CrisisContractResponse(ApiModel):
     """crisis-contract 接口响应"""
     code: int = 0
     message: str = ""
@@ -598,7 +668,7 @@ class CrisisContractResponse(BaseModel):
     data: CrisisContractData = Field(default_factory=CrisisContractData)
 
 
-class CrisisWeapon(BaseModel):
+class CrisisWeapon(ApiModel):
     """危机合约详情-武器"""
     id: str = ""
     icon: str = ""
@@ -608,7 +678,7 @@ class CrisisWeapon(BaseModel):
     rarity: KeyValuePair = Field(default_factory=KeyValuePair)
 
 
-class CrisisEquip(BaseModel):
+class CrisisEquip(ApiModel):
     """危机合约详情-单件装备"""
     id: str = ""
     icon: str = ""
@@ -616,7 +686,7 @@ class CrisisEquip(BaseModel):
     rarity: KeyValuePair = Field(default_factory=KeyValuePair)
 
 
-class CrisisEquips(BaseModel):
+class CrisisEquips(ApiModel):
     """危机合约详情-装备组"""
     bodyEquip: Optional[CrisisEquip] = None
     armEquip: Optional[CrisisEquip] = None
@@ -624,7 +694,7 @@ class CrisisEquips(BaseModel):
     secondAccessory: Optional[CrisisEquip] = None
 
 
-class CrisisDetailChar(BaseModel):
+class CrisisDetailChar(ApiModel):
     """危机合约详情-角色"""
     charId: str = ""
     level: int = 0
@@ -635,7 +705,7 @@ class CrisisDetailChar(BaseModel):
     equips: CrisisEquips = Field(default_factory=CrisisEquips)
 
 
-class CrisisRecordDetail(BaseModel):
+class CrisisRecordDetail(ApiModel):
     """危机合约单条记录详情"""
     id: str = ""
     chars: List[CrisisDetailChar] = Field(default_factory=list)
@@ -649,12 +719,12 @@ class CrisisRecordDetail(BaseModel):
     indicatorIds: List[str] = Field(default_factory=list)
 
 
-class CrisisRecordData(BaseModel):
+class CrisisRecordData(ApiModel):
     """crisis-contract/record 接口 data 容器"""
     recordDetail: CrisisRecordDetail = Field(default_factory=CrisisRecordDetail)
 
 
-class CrisisRecordResponse(BaseModel):
+class CrisisRecordResponse(ApiModel):
     """crisis-contract/record 接口响应"""
     code: int = 0
     message: str = ""
@@ -662,19 +732,19 @@ class CrisisRecordResponse(BaseModel):
     data: CrisisRecordData = Field(default_factory=CrisisRecordData)
 
 
-class WeeklyMission(BaseModel):
+class WeeklyMission(ApiModel):
     """周常任务"""
     score: int = 0
     total: int = 0
 
 
-class SeekSuspicion(BaseModel):
+class SeekSuspicion(ApiModel):
     """悬念探寻进度"""
     count: int = 0
     total: int = 0
 
 
-class CardDetail(BaseModel):
+class CardDetail(ApiModel):
     """卡片详情数据"""
     base: PlayerBase = Field(default_factory=PlayerBase)
     chars: List[Character] = Field(default_factory=list)
@@ -692,12 +762,12 @@ class CardDetail(BaseModel):
     quickaccess: Optional[List[QuickAccess]] = Field(default_factory=list)
 
 
-class CardDetailData(BaseModel):
+class CardDetailData(ApiModel):
     """卡片详情数据容器"""
     detail: CardDetail = Field(default_factory=CardDetail)
 
 
-class CardDetailResponse(BaseModel):
+class CardDetailResponse(ApiModel):
     """卡片详情 API 响应"""
     code: int = 0
     message: str = ""
@@ -706,7 +776,7 @@ class CardDetailResponse(BaseModel):
 
 
 
-class AttendanceResource(BaseModel):
+class AttendanceResource(ApiModel):
     """签到奖励资源"""
     id: str = ""
     name: str = ""
@@ -714,19 +784,19 @@ class AttendanceResource(BaseModel):
     rarity: str = ""
 
 
-class AttendanceAward(BaseModel):
+class AttendanceAward(ApiModel):
     """签到奖励"""
     resource: AttendanceResource = Field(default_factory=AttendanceResource)
     count: int = 0
     type: str = ""
 
 
-class AttendanceData(BaseModel):
+class AttendanceData(ApiModel):
     """签到数据"""
     awards: List[AttendanceAward] = Field(default_factory=list)
 
 
-class AttendanceResponse(BaseModel):
+class AttendanceResponse(ApiModel):
     """签到 API 响应"""
     code: int = 0
     message: str = ""
@@ -735,14 +805,14 @@ class AttendanceResponse(BaseModel):
 
 
 
-class BindingRole(BaseModel):
+class BindingRole(ApiModel):
     """绑定的角色"""
     roleId: str = ""
     roleName: str = ""
     nickname: str = ""
 
 
-class BindingItem(BaseModel):
+class BindingItem(ApiModel):
     """单个游戏绑定信息"""
     appCode: str = ""
     appName: str = ""
@@ -750,12 +820,12 @@ class BindingItem(BaseModel):
     bindingList: List[Dict[str, Any]] = Field(default_factory=list)
 
 
-class BindingData(BaseModel):
+class BindingData(ApiModel):
     """绑定数据"""
     list: List[BindingItem] = Field(default_factory=list)
 
 
-class BindingResponse(BaseModel):
+class BindingResponse(ApiModel):
     """绑定 API 响应"""
     code: int = 0
     message: str = ""
@@ -763,7 +833,7 @@ class BindingResponse(BaseModel):
 
 
 
-class UserScoreInfo(BaseModel):
+class UserScoreInfo(ApiModel):
     """用户积分信息"""
     gameId: int = 0
     level: int = 0
@@ -774,7 +844,7 @@ class UserScoreInfo(BaseModel):
     levelUrl: str = ""
 
 
-class UserInfo(BaseModel):
+class UserInfo(ApiModel):
     """用户基础信息"""
     id: str = ""
     nickname: str = ""
@@ -797,7 +867,7 @@ class UserInfo(BaseModel):
     showId: str = ""
 
 
-class UserRts(BaseModel):
+class UserRts(ApiModel):
     """用户互动统计"""
     liked: str = ""
     collect: str = ""
@@ -808,7 +878,7 @@ class UserRts(BaseModel):
     pub: str = ""
 
 
-class UserRelation(BaseModel):
+class UserRelation(ApiModel):
     """用户关系"""
     follow: bool = False
     fans: bool = False
@@ -818,18 +888,18 @@ class UserRelation(BaseModel):
     fansAtTs: int = 0
 
 
-class UserModerator(BaseModel):
+class UserModerator(ApiModel):
     """版主信息"""
     isModerator: bool = False
 
 
-class UserInfoApply(BaseModel):
+class UserInfoApply(ApiModel):
     """用户资料申请信息"""
     nickname: str = ""
     profile: str = ""
 
 
-class UserTeenager(BaseModel):
+class UserTeenager(ApiModel):
     """未成年人限制"""
     userId: str = ""
     status: int = 0
@@ -837,14 +907,14 @@ class UserTeenager(BaseModel):
     popup: bool = False
 
 
-class UserTeenagerMeta(BaseModel):
+class UserTeenagerMeta(ApiModel):
     """未成年人限制元数据"""
     duration: int = 0
     start: str = ""
     end: str = ""
 
 
-class UserEntry(BaseModel):
+class UserEntry(ApiModel):
     """用户入口信息"""
     title: str = ""
     subtitle: str = ""
@@ -852,25 +922,25 @@ class UserEntry(BaseModel):
     scheme: str = ""
 
 
-class UserIm(BaseModel):
+class UserIm(ApiModel):
     """IM 信息"""
     imUid: str = ""
     noReminder: bool = False
 
 
-class UserBackground(BaseModel):
+class UserBackground(ApiModel):
     """用户背景"""
     id: int = 0
     url: str = ""
     resourceKind: int = 0
 
 
-class UserShare(BaseModel):
+class UserShare(ApiModel):
     """分享信息"""
     link: str = ""
 
 
-class UserInfoData(BaseModel):
+class UserInfoData(ApiModel):
     """用户信息数据容器"""
     user: UserInfo = Field(default_factory=UserInfo)
     userRts: UserRts = Field(default_factory=UserRts)
@@ -886,7 +956,7 @@ class UserInfoData(BaseModel):
     share: UserShare = Field(default_factory=UserShare)
 
 
-class UserInfoResponse(BaseModel):
+class UserInfoResponse(ApiModel):
     """用户信息 API 响应"""
     code: int = 0
     message: str = ""
@@ -897,7 +967,7 @@ class UserInfoResponse(BaseModel):
 # ===================== 抽卡记录模型 =====================
 
 
-class GachaCharRecord(BaseModel):
+class GachaCharRecord(ApiModel):
     """角色寻访记录"""
     charId: str = ""
     charName: str = ""
@@ -910,7 +980,7 @@ class GachaCharRecord(BaseModel):
     seqId: str = ""
 
 
-class GachaWeaponRecord(BaseModel):
+class GachaWeaponRecord(ApiModel):
     """武器寻访记录"""
     poolId: str = ""
     poolName: str = ""
@@ -923,7 +993,7 @@ class GachaWeaponRecord(BaseModel):
     seqId: str = ""
 
 
-class GachaWeaponPool(BaseModel):
+class GachaWeaponPool(ApiModel):
     """武器寻访池"""
     poolId: str = ""
     poolName: str = ""

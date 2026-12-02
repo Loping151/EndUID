@@ -14,7 +14,7 @@ from ..utils.path import PLAYER_PATH, PILE_CACHE_PATH, AVATAR_CACHE_PATH
 from ..utils.tips import TIP_NO_CRED
 from ..utils.util import hide_uid
 from ..utils.colors import RARITY_COLORS as _RARITY_COLORS
-from ..utils.api.model import IndieHardGroup, IndieHardResponse
+from ..utils.api.model import IndieHardGroup, IndieHardDungeon, IndieHardResponse
 from ..utils.resources import res_b64, attr_icon_b64, potential_b64
 from ..utils.api.requests import end_api
 from ..utils.player_store import read_player_json, write_player_json
@@ -103,14 +103,25 @@ async def _bake_chars(chars) -> List[dict]:
     return out
 
 
+def _group_dungeons(group: IndieHardGroup, diff: str) -> List[IndieHardDungeon]:
+    """阶梯期不分普通/苦难，只取关键难度"""
+    out: List[IndieHardDungeon] = []
+    for pair in group.dungeonGroups:
+        if pair.dungeons:
+            keys = set(pair.keyDifficultyLevels)
+            out.extend(d for d in pair.dungeons if d.id and (not keys or d.difficultyLevel in keys))
+            continue
+        d = pair.hardDungeon if diff == "hard" else pair.normalDungeon
+        if d.id:
+            out.append(d)
+    return out
+
+
 async def _build_group_ctx(group: IndieHardGroup, diff: str) -> dict:
     dungeons: List[dict] = []
     pass_count = 0
     total_count = 0
-    for pair in group.dungeonGroups:
-        d = pair.hardDungeon if diff == "hard" else pair.normalDungeon
-        if not d.id:
-            continue
+    for d in _group_dungeons(group, diff):
         total_count += 1
         if d.isPass:
             pass_count += 1
@@ -124,7 +135,7 @@ async def _build_group_ctx(group: IndieHardGroup, diff: str) -> dict:
             pass_date = _fmt_datetime(d.bestRecord.ts)
 
         dungeons.append({
-            "name": d.name,
+            "name": d.name.rsplit("·", 1)[-1] if d.difficultyLevel else d.name,
             "isPass": d.isPass,
             "bestChars": best_chars_ctx,
             "passDuration": pass_duration,
@@ -266,10 +277,7 @@ async def draw_dungeon_img(
     medals_obtained = 0
     medals_plated = 0
     for g in groups_sorted:
-        for pair in g.dungeonGroups:
-            d = pair.hardDungeon if diff == "hard" else pair.normalDungeon
-            if not d.id:
-                continue
+        for d in _group_dungeons(g, diff):
             total_all += 1
             if d.isPass:
                 total_pass += 1
