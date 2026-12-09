@@ -31,6 +31,14 @@ from .request_util import (
 from ..database.models import EndUser
 
 
+def _required_captcha(res: dict) -> Optional[dict]:
+    """鹰角账号接口 status=1 时下发人机验证参数"""
+    if res.get("status") != 1:
+        return None
+    captcha = (res.get("data") or {}).get("captcha")
+    return captcha if isinstance(captcha, dict) else None
+
+
 class CredentialInvalidError(Exception):
     """凭证失效异常（Token 刷新时发现 cred 已过期）"""
     pass
@@ -970,14 +978,18 @@ class EndApi:
             logger.error(f"[ENDUID·获取Token] {e}")
             return None
 
-    async def send_phone_code(self, phone: str) -> tuple[bool, str]:
+    async def send_phone_code(
+        self, phone: str, captcha: Optional[dict] = None
+    ) -> tuple[bool, str, Optional[dict]]:
         """发送手机号登录短信验证码
 
         Returns:
-            (是否成功, 提示信息)
+            (是否成功, 提示信息, 需人机验证时的参数)
         """
-        headers = get_oauth_header()
+        headers = {**get_oauth_header(), "X-Captcha-Version": "4.0"}
         body = {"phone": phone, "type": 1}
+        if captcha:
+            body["captcha"] = captcha
 
         session = await self.get_session()
         proxy = self._get_proxy()
@@ -994,24 +1006,29 @@ class EndApi:
                 res = await resp.json()
                 logger.debug(f"[ENDUID·手机登录] [send_code] response: {res}")
                 if res.get("status") == 0:
-                    return True, "OK"
+                    return True, "OK", None
                 msg = res.get("msg") or "发送验证码失败"
+                need = _required_captcha(res)
+                if need:
+                    return False, msg, need
                 logger.warning(f"[ENDUID·手机登录] 发送验证码失败: {res}")
-                return False, msg
+                return False, msg, None
         except Exception as e:
             logger.error(f"[ENDUID·手机登录] 发送验证码异常: {e}")
-            return False, "发送验证码异常，请稍后重试"
+            return False, "发送验证码异常，请稍后重试", None
 
     async def get_token_by_phone_code(
-        self, phone: str, code: str
-    ) -> tuple[Optional[str], str]:
+        self, phone: str, code: str, captcha: Optional[dict] = None
+    ) -> tuple[Optional[str], str, Optional[dict]]:
         """通过手机号 + 短信验证码获取鹰角账号 token
 
         Returns:
-            (token 或 None, 提示信息)
+            (token 或 None, 提示信息, 需人机验证时的参数)
         """
-        headers = get_oauth_header()
+        headers = {**get_oauth_header(), "X-Captcha-Version": "4.0"}
         body = {"phone": phone, "code": code}
+        if captcha:
+            body["captcha"] = captcha
 
         session = await self.get_session()
         proxy = self._get_proxy()
@@ -1029,19 +1046,22 @@ class EndApi:
                 logger.debug(f"[ENDUID·手机登录] [token_by_phone] response: {res}")
                 if res.get("status") != 0:
                     msg = res.get("msg") or "验证码错误或已过期"
+                    need = _required_captcha(res)
+                    if need:
+                        return None, msg, need
                     logger.warning(f"[ENDUID·手机登录] 换取 token 失败: {res}")
-                    return None, msg
+                    return None, msg, None
 
                 token = (res.get("data") or {}).get("token", "")
                 if not token:
                     logger.error(f"[ENDUID·手机登录] 响应缺少 token: {res}")
-                    return None, "登录失败，请重试"
+                    return None, "登录失败，请重试", None
 
                 logger.info(f"[ENDUID·手机登录] 获取到Token（长度: {len(token)}）")
-                return token, "OK"
+                return token, "OK", None
         except Exception as e:
             logger.error(f"[ENDUID·手机登录] 换取 token 异常: {e}")
-            return None, "登录异常，请稍后重试"
+            return None, "登录异常，请稍后重试", None
 
     async def get_cred_info_by_token(self, token: str) -> Optional[dict]:
         """通过 token 获取 cred 与 skland_user_id"""

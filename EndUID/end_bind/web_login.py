@@ -8,6 +8,7 @@ import asyncio
 import secrets
 from io import BytesIO
 from pathlib import Path
+from typing import Dict, Optional
 
 from async_timeout import timeout
 from jinja2 import Environment, FileSystemLoader
@@ -214,12 +215,24 @@ def _is_valid_phone(phone: str) -> bool:
 class SendCodeRequest(BaseModel):
     auth: str
     phone: str
+    captcha: Optional[Dict[str, str]] = None
 
 
 class LoginRequest(BaseModel):
     auth: str
     phone: str
     code: str
+    captcha: Optional[Dict[str, str]] = None
+
+
+def _need_captcha(captcha: dict, msg: str) -> dict:
+    logger.info(f"[ENDUID·手机登录] 需要人机验证: {sorted(captcha)}")
+    return {
+        "success": False,
+        "need_captcha": True,
+        "captcha": captcha,
+        "msg": msg or "需要人机验证",
+    }
 
 
 @app.get("/end/i/{auth}")
@@ -261,7 +274,9 @@ async def end_login_send_code(data: SendCodeRequest):
     if state.get("send_count", 0) >= 5:
         return {"success": False, "msg": "获取验证码次数过多，请重新发起登录"}
 
-    ok, msg = await end_api.send_phone_code(data.phone)
+    ok, msg, captcha = await end_api.send_phone_code(data.phone, data.captcha)
+    if captcha:
+        return _need_captcha(captcha, msg)
     if not ok:
         return {"success": False, "msg": msg or "验证码发送失败"}
 
@@ -285,9 +300,11 @@ async def end_login_submit(data: LoginRequest):
         cache.set(data.auth, state)
         return {"success": False, "msg": err}
 
-    token, token_msg = await end_api.get_token_by_phone_code(
-        data.phone, data.code.strip()
+    token, token_msg, captcha = await end_api.get_token_by_phone_code(
+        data.phone, data.code.strip(), data.captcha
     )
+    if captcha:
+        return _need_captcha(captcha, token_msg)
     if not token:
         return {"success": False, "msg": token_msg or "验证码错误或已过期"}
 

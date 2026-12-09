@@ -184,14 +184,73 @@
         return r.json();
       }
 
+      let geetestLoading = null;
+      function loadGeetest() {
+        if (window.initGeetest4) return Promise.resolve(true);
+        if (geetestLoading) return geetestLoading;
+        geetestLoading = new Promise(function (resolve) {
+          const srcs = ['https://static.geetest.com/v4/gt4.js', 'https://static.geevisit.com/v4/gt4.js'];
+          let i = 0, timer;
+          function next() {
+            clearTimeout(timer);
+            if (window.initGeetest4) return resolve(true);
+            if (i >= srcs.length) { geetestLoading = null; return resolve(false); }
+            const s = document.createElement('script');
+            s.src = srcs[i++];
+            s.onload = function () { window.initGeetest4 ? (clearTimeout(timer), resolve(true)) : next(); };
+            s.onerror = next;
+            document.head.appendChild(s);
+            timer = setTimeout(next, 5000);
+          }
+          next();
+        });
+        return geetestLoading;
+      }
+
+      async function solveCaptcha(c) {
+        if (!c || !c.geetestId) return null;
+        return new Promise(function (resolve) {
+          window.initGeetest4({
+            captchaId: c.geetestId, riskType: c.riskType, product: 'bind', language: 'zho',
+          }, function (g) {
+            let done = false;
+            function finish(v) { if (done) return; done = true; resolve(v); g.destroy(); }
+            g.onReady(function () { g.showCaptcha(); });
+            g.onSuccess(function () {
+              const v = g.getValidate();
+              finish(v ? Object.assign({}, v, { challenge: c.challenge }) : null);
+            });
+            g.onError(function (e) { if (!e || e.error_code !== 'error_01') finish(null); });
+            g.onClose(function () { finish(null); });
+          });
+        });
+      }
+
+      async function postWithCaptcha(path, body) {
+        let res = await postJSON(path, body);
+        while (res.need_captcha) {
+          if (!(await loadGeetest())) return { success: false, msg: '人机验证加载失败，请检查网络' };
+          const captcha = await solveCaptcha(res.captcha);
+          if (!captcha) return { success: false, msg: '人机验证未完成' };
+          res = await postJSON(path, Object.assign({}, body, { captcha: captcha }));
+        }
+        return res;
+      }
+
       getCodeBtn.addEventListener('click', async function () {
         getCodeBtn.disabled = true;
+        let res;
         try {
-          const res = await postJSON('/end/sendCode', { auth: auth, phone: phoneInput.value });
-          alert(res.success ? '验证码已发送' : ('验证码发送失败：' + (res.msg || '')));
+          res = await postWithCaptcha('/end/sendCode', { auth: auth, phone: phoneInput.value });
         } catch (e) {
-          alert('请求出错，请检查网络');
+          res = { success: false, msg: '请求出错，请检查网络' };
         }
+        if (!res.success) {
+          alert('验证码发送失败：' + (res.msg || ''));
+          refresh();
+          return;
+        }
+        alert('验证码已发送');
         let countdown = 60;
         const timer = setInterval(() => {
           getCodeBtn.textContent = countdown + '秒后重试';
@@ -209,7 +268,7 @@
         loginBtn.disabled = true;
         loginBtn.textContent = '登录中...';
         try {
-          const res = await postJSON('/end/login', {
+          const res = await postWithCaptcha('/end/login', {
             auth: auth, phone: phoneInput.value, code: codeInput.value.trim(),
           });
           if (res.success) {
