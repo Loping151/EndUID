@@ -1,3 +1,4 @@
+import asyncio
 from pathlib import Path
 
 from PIL import Image
@@ -10,6 +11,11 @@ ICON = Path(__file__).parent.parent.parent / "ICON.png"
 def get_ICON():
     return Image.open(ICON)
 
+
+def _open_rgba(path: Path) -> Image.Image:
+    return Image.open(path).convert("RGBA")
+
+
 async def pic_download_from_url(
     path: Path,
     pic_url: str,
@@ -21,7 +27,7 @@ async def pic_download_from_url(
     webp_path = _path.with_suffix(".webp")
 
     if webp_path.exists():
-        return Image.open(webp_path).convert("RGBA")
+        return await asyncio.to_thread(_open_rgba, webp_path)
 
     if not _path.exists():
         from gsuid_core.utils.download_resource.download_file import download

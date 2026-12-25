@@ -3,6 +3,7 @@ import html as html_lib
 import io
 import json
 import time
+import asyncio
 from pathlib import Path
 from typing import Optional, Union
 
@@ -499,14 +500,18 @@ async def _download_and_stitch(
     images: list[Image.Image] = []
     for url in image_urls:
         try:
-            img = await pic_download_from_url(GUIDE_IMG_CACHE, url)
-            images.append(img.convert("RGB"))
+            images.append(await pic_download_from_url(GUIDE_IMG_CACHE, url))
         except Exception as e:
             logger.warning(f"[ENDUID·攻略] Image download failed: {e}")
 
     if not images:
         return None
 
+    return await asyncio.to_thread(_stitch, images, max_size_mb)
+
+
+def _stitch(images: list[Image.Image], max_size_mb: int) -> bytes:
+    images = [img.convert("RGB") for img in images]
     if len(images) == 1:
         return compress_image_to_jpg(images[0], max_size_mb)
 
@@ -592,7 +597,7 @@ async def _render_rich_tab(
         rendered = await render_html(
             _guide_templates, "end_guide_card.html", context
         )
-        return compress_image_bytes_to_jpg(rendered, max_size_mb)
+        return await asyncio.to_thread(compress_image_bytes_to_jpg, rendered, max_size_mb)
     except Exception as e:
         logger.warning(f"[ENDUID·攻略] Rich render failed: {e}")
         return None
