@@ -6,7 +6,7 @@ from contextvars import ContextVar
 from sqlmodel import Field, select, col
 from datetime import datetime
 
-from sqlalchemy import Index, update, delete
+from sqlalchemy import Index, func, update, delete
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.sql import and_, or_
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
@@ -352,6 +352,18 @@ class EndUser(User, table=True):
     created_time: Optional[int] = Field(default=None, title="创建时间（秒）")
     last_used_time: Optional[int] = Field(default=None, title="最后使用时间（秒）")
     last_cred_request_time: Optional[int] = Field(default=None, title="上次请求 cred 时间（秒）")
+
+    @classmethod
+    @with_read_session
+    async def get_login_count(cls, session: AsyncSession) -> int:
+        """登录有效的用户数量"""
+        sql = (
+            select(func.count())
+            .select_from(cls)
+            .where(cls.cookie != "", or_(cls.cookie_status.is_(None), cls.cookie_status != "无效"))
+        )
+        result = await session.execute(sql)
+        return result.scalar_one()
 
     @classmethod
     @with_read_session
