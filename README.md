@@ -35,7 +35,7 @@ git clone https://github.com/Loping151/EndUID
 
 支持森空岛扫码登录。链接登录需自行配置网络。
 
-催更/反馈/Bug/建议：群号 885617919（注意入群问题的答案仓库是 [XutheringWavesUID](https://github.com/Loping151/XutheringWavesUID)），共用一个，不想再建群了。Issue亦会看。如果森空岛出了新的可查询内容，并且你希望通过EndUID查看，请告诉我。
+催更/反馈/Bug/建议：QQ 群 1104111054 或 [Discord](https://discord.gg/7yzQKRMYTM)（选择开发者身份验证），入群问题都是 [这里](https://github.com/Loping151/XutheringWavesUID/tree/main/assets) 的 md 文件名，不带拓展名。与 [XWUID](https://github.com/Loping151/XutheringWavesUID) 共用，不想再建群了。Issue亦会看。如果森空岛出了新的可查询内容，并且你希望通过EndUID查看，请告诉我。
 
 ## 丨其他
 
